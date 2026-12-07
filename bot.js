@@ -1,36 +1,71 @@
+const { Client, LocalAuth } = require('whatsapp-web.js');
 const puppeteer = require('puppeteer');
+const qrcode = require('qrcode-terminal');
+const fs = require('fs');
+
+let gastos = [];
+try {
+    if (fs.existsSync('gastos.json')) {
+        gastos = JSON.parse(fs.readFileSync('gastos.json'));
+    }
+} catch (e) { gastos = []; }
+
+function salvar() {
+    fs.writeFileSync('gastos.json', JSON.stringify(gastos));
+}
+
 const client = new Client({
     authStrategy: new LocalAuth(),
     puppeteer: {
         headless: true,
         executablePath: puppeteer.executablePath(),
-        args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu']
+        args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--no-zygote', '--single-process']
     }
 });
-let gastos = [];
-let total = 0;
-client.on('qr', (qr) => { console.log('QR_CODE:' + qr); });
-client.on('ready', () => console.log('Bot pronto! ✅'));
-client.on('message', async (msg) => {
-  let texto = msg.body.trim();
-  if (texto.startsWith('+')) {
-    let partes = texto.substring(1).trim().split(' ');
-    let valor = parseFloat(partes[0].replace(',', '.'));
-    let descricao = partes.slice(1).join(' ') || 'gasto';
-    if (!isNaN(valor)) {
-      gastos.push({ valor, descricao });
-      total += valor;
-      msg.reply(`Anotado ✅ ${descricao} - R$ ${valor.toFixed(2)}\n💰 Total: R$ ${total.toFixed(2)}`);
-    }
-    return;
-  }
-  if (texto === '/total') {
-    if (gastos.length === 0) return msg.reply('Nenhum gasto ainda! 😊');
-    let lista = gastos.map(g => `- ${g.descricao}: R$ ${g.valor.toFixed(2)}`).join('\n');
-    msg.reply(`🧾 *TOTAL*\n\n${lista}\n\n💰 *TOTAL: R$ ${total.toFixed(2)}*`);
-    return;
-  }
-  if (texto === '/zerar') { gastos = []; total = 0; msg.reply('Zerado! ✅'); return; }
-  if (texto === '/ajuda') { msg.reply(`🤖 *BOT GASTOS*\n\nPara adicionar: + 50 mercado\nPara ver total: /total\nPara zerar: /zerar`); }
+
+client.on('qr', (qr) => {
+    console.log('QR_CODE:' + qr);
+    qrcode.generate(qr, { small: true });
 });
+
+client.on('ready', () => {
+    console.log('BOT PRONTO! Pode mandar mensagem!');
+});
+
+client.on('message', async msg => {
+    const texto = msg.body.trim();
+    const textoLower = texto.toLowerCase();
+
+    if (textoLower === 'saldo' || textoLower === 'total') {
+        let total = gastos.reduce((s, g) => s + g.valor, 0);
+        let resposta = `💰 *Seu Saldo de Gastos*\n\nTotal: R$ ${total.toFixed(2)}\n\n`;
+        gastos.forEach(g => {
+            resposta += `• ${g.desc} - R$ ${g.valor.toFixed(2)}\n`;
+        });
+        msg.reply(resposta);
+        return;
+    }
+
+    if (textoLower === 'limpar') {
+        gastos = [];
+        salvar();
+        msg.reply('✅ Gastos limpos!');
+        return;
+    }
+
+    let match = texto.match(/^(.+?)\s+(\d+([.,]\d+)?)$/);
+    if (match) {
+        let desc = match[1];
+        let valor = parseFloat(match[2].replace(',', '.'));
+        gastos.push({ desc, valor });
+        salvar();
+        msg.reply(`✅ Anotado! ${desc} - R$ ${valor.toFixed(2)}`);
+        return;
+    }
+
+    if (textoLower === 'ajuda' || textoLower === 'oi' || textoLower === 'menu') {
+        msg.reply(`🤖 *Bot de Gastos*\n\nPra anotar: mande assim:\n*Ex: mercado 50*\n\nPra ver total: mande *saldo*\nPra limpar: mande *limpar*`);
+    }
+});
+
 client.initialize();
