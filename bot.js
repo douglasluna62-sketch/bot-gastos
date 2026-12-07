@@ -1,52 +1,33 @@
 const { default: makeWASocket, useMultiFileAuthState, DisconnectReason } = require('@whiskeysockets/baileys');
 const pino = require('pino');
+const QRCode = require('qrcode');
 const http = require('http');
-http.createServer((req,res)=>res.end('Bot online')).listen(process.env.PORT || 10000);
 
-let jaPediu = false;
+let qrAtual = '';
+
+http.createServer(async (req, res) => {
+  if (!qrAtual) return res.end('Aguarde, gerando QR... atualize a pagina');
+  const img = await QRCode.toDataURL(qrAtual);
+  res.end(`<html><body style="text-align:center;font-family:sans-serif"><h1>Escaneie o QR</h1><img src="${img}" style="width:350px"><p>Atualize a pagina se expirar</p><script>setTimeout(()=>location.reload(),20000)</script></body></html>`);
+}).listen(process.env.PORT || 10000);
 
 async function start() {
-  const { state, saveCreds } = await useMultiFileAuthState('auth2');
-  
+  const { state, saveCreds } = await useMultiFileAuthState('auth3');
   const sock = makeWASocket({
     logger: pino({ level: 'silent' }),
     auth: state,
-    printQRInTerminal: false,
     browser: ['Bot', 'Chrome', '1.0']
   });
-
   sock.ev.on('creds.update', saveCreds);
-
-  if (!sock.authState.creds.registered && !jaPediu) {
-    jaPediu = true;
-    setTimeout(async () => {
-      try {
-        const code = await sock.requestPairingCode('5511949443050');
-        console.log('PAIRING_CODE:' + code);
-        console.log('!!! DIGITE AGORA, VALE POR 30 SEGUNDOS !!!');
-      } catch (e) {
-        console.log('Erro pairing:', e.message);
-        jaPediu = false;
-      }
-    }, 3000);
-  }
-
   sock.ev.on('connection.update', (update) => {
-    const { connection, lastDisconnect } = update;
-    if (connection === 'open') {
-      console.log('BOT CONECTADO!');
-      jaPediu = false;
-    }
+    const { connection, lastDisconnect, qr } = update;
+    if (qr) { qrAtual = qr; console.log('NOVO QR GERADO, abra o link do bot'); }
+    if (connection === 'open') { console.log('BOT CONECTADO!'); qrAtual = ''; }
     if (connection === 'close') {
-      const status = lastDisconnect?.error?.output?.statusCode;
-      console.log('Desconectou, codigo:', status);
-      // Se foi porque não digitou a tempo, espera 10s e tenta de novo com código novo
-      if (status !== DisconnectReason.loggedOut) {
-        setTimeout(start, 10000);
-      }
+      const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
+      if (shouldReconnect) setTimeout(start, 3000);
     }
   });
-
   sock.ev.on('messages.upsert', async ({ messages }) => {
     const msg = messages[0];
     if (!msg.message || msg.key.fromMe) return;
@@ -56,5 +37,4 @@ async function start() {
     }
   });
 }
-
 start();
