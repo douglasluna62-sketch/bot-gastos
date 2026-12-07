@@ -1,5 +1,9 @@
 const { default: makeWASocket, useMultiFileAuthState, DisconnectReason } = require('@whiskeysockets/baileys');
 const pino = require('pino');
+const http = require('http');
+http.createServer((req,res)=>res.end('Bot online')).listen(process.env.PORT || 10000);
+
+let jaPediu = false;
 
 async function start() {
   const { state, saveCreds } = await useMultiFileAuthState('auth');
@@ -13,15 +17,16 @@ async function start() {
 
   sock.ev.on('creds.update', saveCreds);
 
-  // Se ainda não conectou, pede o código por número
-  if (!sock.authState.creds.registered) {
+  if (!sock.authState.creds.registered && !jaPediu) {
+    jaPediu = true;
     setTimeout(async () => {
       try {
         const code = await sock.requestPairingCode('5511949443050');
         console.log('PAIRING_CODE:' + code);
-        console.log('DIGITE ESSE CODIGO NO WHATSAPP!');
+        console.log('!!! DIGITE AGORA, VALE POR 30 SEGUNDOS !!!');
       } catch (e) {
         console.log('Erro pairing:', e.message);
+        jaPediu = false;
       }
     }, 3000);
   }
@@ -30,11 +35,15 @@ async function start() {
     const { connection, lastDisconnect } = update;
     if (connection === 'open') {
       console.log('BOT CONECTADO!');
+      jaPediu = false;
     }
     if (connection === 'close') {
-      const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
-      console.log('Desconectou, reconectando...');
-      if (shouldReconnect) start();
+      const status = lastDisconnect?.error?.output?.statusCode;
+      console.log('Desconectou, codigo:', status);
+      // Se foi porque não digitou a tempo, espera 10s e tenta de novo com código novo
+      if (status !== DisconnectReason.loggedOut) {
+        setTimeout(start, 10000);
+      }
     }
   });
 
