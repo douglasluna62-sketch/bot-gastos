@@ -6,7 +6,7 @@ http.createServer((req,res)=>res.end('Bot online')).listen(process.env.PORT || 1
 let jaPediu = false;
 
 async function start() {
-  const { state, saveCreds } = await useMultiFileAuthState('auth');
+  const { state, saveCreds } = await useMultiFileAuthState('auth2');
   
   const sock = makeWASocket({
     logger: pino({ level: 'silent' }),
