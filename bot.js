@@ -12,7 +12,7 @@ http.createServer(async (req, res) => {
 }).listen(process.env.PORT || 10000);
 
 async function start() {
-  const { state, saveCreds } = await useMultiFileAuthState('auth3');
+  const { state, saveCreds } = await useMultiFileAuthState('auth4')
   const sock = makeWASocket({
     logger: pino({ level: 'silent' }),
     auth: state,
