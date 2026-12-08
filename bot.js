@@ -80,6 +80,14 @@ async function startBot() {
     let texto = textoOriginal.trim().toLowerCase();
     const remoteJid = msg.key.remoteJid;
 
+    // --- RESETAR ---
+    if (texto === 'resetar' || texto === 'zerar' || texto === 'limpar') {
+      gastosPorChat[idConversa] = [];
+      salvarGastos();
+      await sock.sendMessage(remoteJid, { text: '🧹 Zerado! Começando do zero agora!\nSaldo: R$ 0,00' });
+      return;
+    }
+
     // --- PDF ---
     if (texto === 'pdf') {
       if (gastos.length === 0) {
