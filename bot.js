@@ -1,11 +1,42 @@
 const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion } = require('@whiskeysockets/baileys');
 const express = require('express');
 const qrcode = require('qrcode');
+const PDFDocument = require('pdfkit');
+const fs = require('fs');
 const app = express();
 let qrCodeAtual = '';
 let statusBot = 'Iniciando...';
-let gastosPorChat = {};
 let jaIniciou = false;
+
+// --- SALVAR ---
+let gastosPorChat = {};
+if (fs.existsSync('gastos.json')) {
+  try { gastosPorChat = JSON.parse(fs.readFileSync('gastos.json')); } catch(e) {}
+}
+function salvarGastos() {
+  fs.writeFileSync('gastos.json', JSON.stringify(gastosPorChat));
+}
+
+function gerarPDF(idConversa, gastos) {
+  return new Promise((resolve) => {
+    const doc = new PDFDocument();
+    const caminho = `extrato-${Date.now()}.pdf`;
+    const stream = fs.createWriteStream(caminho);
+    doc.pipe(stream);
+    doc.fontSize(20).text('Extrato de Gastos', { align: 'center' });
+    doc.moveDown();
+    let total = 0;
+    gastos.forEach(g => {
+      total += g.valor;
+      const data = g.data ? ` - ${g.data}` : '';
+      doc.fontSize(12).text(`${g.descricao}: R$ ${g.valor.toFixed(2).replace('.', ',')}${data}`);
+    });
+    doc.moveDown();
+    doc.fontSize(14).text(`Total: R$ ${total.toFixed(2).replace('.', ',')}`, { bold: true });
+    doc.end();
+    stream.on('finish', () => resolve(caminho));
+  });
+}
 
 async function startBot() {
   if (jaIniciou) return;
@@ -21,7 +52,6 @@ async function startBot() {
     if (qr) {
       qrCodeAtual = await qrcode.toDataURL(qr);
       statusBot = 'Escaneie o QR!';
-      console.log('QR GERADO!');
     }
     if (connection === 'open') {
       statusBot = 'CONECTADO!';
@@ -30,7 +60,6 @@ async function startBot() {
     }
     if (connection === 'close') {
       const code = lastDisconnect?.error?.output?.statusCode;
-      console.log('Desconectou, codigo:', code);
       jaIniciou = false;
       if (code !== DisconnectReason.loggedOut) {
         statusBot = 'Reconectando em 3s...';
@@ -51,6 +80,19 @@ async function startBot() {
     let texto = textoOriginal.trim().toLowerCase();
     const remoteJid = msg.key.remoteJid;
 
+    // --- PDF ---
+    if (texto === 'pdf') {
+      if (gastos.length === 0) {
+        await sock.sendMessage(remoteJid, { text: 'Nenhum gasto aqui ainda!' });
+        return;
+      }
+      await sock.sendMessage(remoteJid, { text: 'Gerando seu PDF... 📄' });
+      const caminho = await gerarPDF(idConversa, gastos);
+      await sock.sendMessage(remoteJid, { document: fs.readFileSync(caminho), mimetype: 'application/pdf', fileName: 'extrato.pdf' });
+      fs.unlinkSync(caminho);
+      return;
+    }
+
     if (texto === 'extrato') {
       if (gastos.length === 0) {
         await sock.sendMessage(remoteJid, { text: 'Nenhum gasto aqui ainda!' });
@@ -58,15 +100,18 @@ async function startBot() {
       }
       let total = gastos.reduce((s, g) => s + g.valor, 0);
       let lista = gastos.map(g => `${g.descricao}: R$ ${g.valor.toFixed(2).replace('.', ',')}`).join('\n');
-      await sock.sendMessage(remoteJid, { text: `📊 *Extrato*\n\n${lista}\n\n*Total: R$ ${total.toFixed(2).replace('.', ',')}*` });
+      await sock.sendMessage(remoteJid, { text: `📊 *Extrato*\n\n${lista}\n\n*Total: R$ ${total.toFixed(2).replace('.', ',')}*\n\nDigite *PDF* para receber em arquivo!` });
       return;
     }
+
     let match = textoOriginal.match(/(-?)\$?\s?(\d+[.,]?\d*)/);
     if (match) {
       let valor = parseFloat(match[2].replace(',', '.'));
       if (match[1] === '-') valor = -valor;
       let descricao = textoOriginal.replace(match[0], '').trim() || 'Gasto';
-      gastos.push({ valor, descricao });
+      const data = new Date().toLocaleDateString('pt-BR');
+      gastos.push({ valor, descricao, data });
+      salvarGastos();
       let total = gastos.reduce((s, g) => s + g.valor, 0);
       await sock.sendMessage(remoteJid, { text: `✅ Anotado: ${descricao} R$ ${valor.toFixed(2).replace('.', ',')}\n*Total aqui: R$ ${total.toFixed(2).replace('.', ',')}*` });
     }
