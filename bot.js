@@ -1,24 +1,27 @@
-const { default: makeWASocket, useMultiFileAuthState, DisconnectReason } = require('@whiskeysockets/baileys');
+const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion } = require('@whiskeysockets/baileys');
 const express = require('express');
 const qrcode = require('qrcode');
 const app = express();
 let qrCodeAtual = '';
 let statusBot = 'Iniciando...';
-
 let gastosPorChat = {};
+let jaIniciou = false;
 
 async function startBot() {
-  const { state, saveCreds } = await useMultiFileAuthState('auth7');
-  const sock = makeWASocket({ auth: state, printQRInTerminal: false });
+  if (jaIniciou) return;
+  jaIniciou = true;
+  const { version } = await fetchLatestBaileysVersion();
+  const { state, saveCreds } = await useMultiFileAuthState('auth8');
+  const sock = makeWASocket({ version, auth: state, printQRInTerminal: false });
 
   sock.ev.on('creds.update', saveCreds);
 
   sock.ev.on('connection.update', async (update) => {
     const { connection, lastDisconnect, qr } = update;
     if (qr) {
-      console.log('QR GERADO, escaneia!');
       qrCodeAtual = await qrcode.toDataURL(qr);
       statusBot = 'Escaneie o QR!';
+      console.log('QR GERADO!');
     }
     if (connection === 'open') {
       statusBot = 'CONECTADO!';
@@ -26,20 +29,24 @@ async function startBot() {
       console.log('BOT CONECTADO!');
     }
     if (connection === 'close') {
-      statusBot = 'Desconectado, gerando novo QR...';
-      const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
-      if (shouldReconnect) startBot();
+      const code = lastDisconnect?.error?.output?.statusCode;
+      console.log('Desconectou, codigo:', code);
+      jaIniciou = false;
+      if (code !== DisconnectReason.loggedOut) {
+        statusBot = 'Reconectando em 3s...';
+        setTimeout(() => startBot(), 3000);
+      } else {
+        statusBot = 'Sessão expirada, gere novo QR';
+      }
     }
   });
 
   sock.ev.on('messages.upsert', async ({ messages }) => {
     const msg = messages[0];
     if (!msg.message || msg.key.fromMe) return;
-
     const idConversa = msg.key.remoteJid;
     if (!gastosPorChat[idConversa]) gastosPorChat[idConversa] = [];
     const gastos = gastosPorChat[idConversa];
-
     let textoOriginal = msg.message.conversation || msg.message.extendedTextMessage?.text || '';
     let texto = textoOriginal.trim().toLowerCase();
     const remoteJid = msg.key.remoteJid;
@@ -54,7 +61,6 @@ async function startBot() {
       await sock.sendMessage(remoteJid, { text: `📊 *Extrato*\n\n${lista}\n\n*Total: R$ ${total.toFixed(2).replace('.', ',')}*` });
       return;
     }
-
     let match = textoOriginal.match(/(-?)\$?\s?(\d+[.,]?\d*)/);
     if (match) {
       let valor = parseFloat(match[2].replace(',', '.'));
@@ -66,14 +72,10 @@ async function startBot() {
     }
   });
 }
-
 startBot();
 
 app.get('/', (req, res) => {
-  if (qrCodeAtual) {
-    res.send(`<h2>Escaneie o QR:</h2><img src="${qrCodeAtual}" style="width:300px"><script>setTimeout(()=>location.reload(), 5000)</script>`);
-  } else {
-    res.send(`<h2>${statusBot}</h2><p>Atualizando em 5s...</p><script>setTimeout(()=>location.reload(), 5000)</script>`);
-  }
+  if (qrCodeAtual) res.send(`<h2>Escaneie o QR:</h2><img src="${qrCodeAtual}" style="width:300px"><script>setTimeout(()=>location.reload(), 8000)</script>`);
+  else res.send(`<h2>${statusBot}</h2><script>setTimeout(()=>location.reload(), 5000)</script>`);
 });
 app.listen(3000, () => console.log('Rodando'));
