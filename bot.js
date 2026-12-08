@@ -3,8 +3,9 @@ const express = require('express');
 const qrcode = require('qrcode');
 const app = express();
 let qrCodeAtual = '';
+let statusBot = 'Iniciando...';
 
-let gastosPorChat = {}; // AGORA CADA CONVERSA TEM SUA LISTA!
+let gastosPorChat = {};
 
 async function startBot() {
   const { state, saveCreds } = await useMultiFileAuthState('auth6');
@@ -14,8 +15,18 @@ async function startBot() {
 
   sock.ev.on('connection.update', async (update) => {
     const { connection, lastDisconnect, qr } = update;
-    if (qr) qrCodeAtual = await qrcode.toDataURL(qr);
+    if (qr) {
+      console.log('QR GERADO, escaneia!');
+      qrCodeAtual = await qrcode.toDataURL(qr);
+      statusBot = 'Escaneie o QR!';
+    }
+    if (connection === 'open') {
+      statusBot = 'CONECTADO!';
+      qrCodeAtual = '';
+      console.log('BOT CONECTADO!');
+    }
     if (connection === 'close') {
+      statusBot = 'Desconectado, gerando novo QR...';
       const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
       if (shouldReconnect) startBot();
     }
@@ -25,7 +36,7 @@ async function startBot() {
     const msg = messages[0];
     if (!msg.message || msg.key.fromMe) return;
 
-    const idConversa = msg.key.remoteJid; // ID do PV ou do Grupo
+    const idConversa = msg.key.remoteJid;
     if (!gastosPorChat[idConversa]) gastosPorChat[idConversa] = [];
     const gastos = gastosPorChat[idConversa];
 
@@ -33,7 +44,6 @@ async function startBot() {
     let texto = textoOriginal.trim().toLowerCase();
     const remoteJid = msg.key.remoteJid;
 
-    // EXTRATO - só dessa conversa
     if (texto === 'extrato') {
       if (gastos.length === 0) {
         await sock.sendMessage(remoteJid, { text: 'Nenhum gasto aqui ainda!' });
@@ -45,15 +55,12 @@ async function startBot() {
       return;
     }
 
-    // ADICIONAR OU REMOVER VALOR
-    // Ex: 50,00 Mercado | -20,00 | -$20,00
     let match = textoOriginal.match(/(-?)\$?\s?(\d+[.,]?\d*)/);
     if (match) {
       let valor = parseFloat(match[2].replace(',', '.'));
       if (match[1] === '-') valor = -valor;
       let descricao = textoOriginal.replace(match[0], '').trim() || 'Gasto';
       gastos.push({ valor, descricao });
-
       let total = gastos.reduce((s, g) => s + g.valor, 0);
       await sock.sendMessage(remoteJid, { text: `✅ Anotado: ${descricao} R$ ${valor.toFixed(2).replace('.', ',')}\n*Total aqui: R$ ${total.toFixed(2).replace('.', ',')}*` });
     }
@@ -63,7 +70,10 @@ async function startBot() {
 startBot();
 
 app.get('/', (req, res) => {
-  if (qrCodeAtual) res.send(`<img src="${qrCodeAtual}" style="width:300px">`);
-  else res.send('Bot conectado!');
+  if (qrCodeAtual) {
+    res.send(`<h2>Escaneie o QR:</h2><img src="${qrCodeAtual}" style="width:300px"><script>setTimeout(()=>location.reload(), 5000)</script>`);
+  } else {
+    res.send(`<h2>${statusBot}</h2><p>Atualizando em 5s...</p><script>setTimeout(()=>location.reload(), 5000)</script>`);
+  }
 });
 app.listen(3000, () => console.log('Rodando'));
