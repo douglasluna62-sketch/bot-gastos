@@ -8,7 +8,7 @@ let statusBot = 'Iniciando...';
 let gastosPorChat = {};
 
 async function startBot() {
-  const { state, saveCreds } = await useMultiFileAuthState('auth6');
+  const { state, saveCreds } = await useMultiFileAuthState('auth7');
   const sock = makeWASocket({ auth: state, printQRInTerminal: false });
 
   sock.ev.on('creds.update', saveCreds);
