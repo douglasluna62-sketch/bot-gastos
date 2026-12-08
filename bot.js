@@ -1,88 +1,69 @@
-const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion } = require('@whiskeysockets/baileys');
-const pino = require('pino');
-const QRCode = require('qrcode');
-const http = require('http');
+const { default: makeWASocket, useMultiFileAuthState, DisconnectReason } = require('@whiskeysockets/baileys');
+const express = require('express');
+const qrcode = require('qrcode');
+const app = express();
+let qrCodeAtual = '';
 
-let qrAtual = '';
-let gastos = [];
+let gastosPorChat = {}; // AGORA CADA CONVERSA TEM SUA LISTA!
 
-http.createServer(async (req, res) => {
-  if (!qrAtual) return res.end('Bot online - sem QR, ja conectado');
-  const img = await QRCode.toDataURL(qrAtual);
-  res.end(`<html><body style="text-align:center"><h1>Escaneie o QR</h1><img src="${img}" style="width:350px"></body></html>`);
-}).listen(process.env.PORT || 10000);
-
-async function start() {
-  const { version } = await fetchLatestBaileysVersion();
+async function startBot() {
   const { state, saveCreds } = await useMultiFileAuthState('auth6');
-  const sock = makeWASocket({ version, logger: pino({ level: 'silent' }), auth: state, browser: ['Bot', 'Chrome', '1.0'] });
+  const sock = makeWASocket({ auth: state, printQRInTerminal: false });
+
   sock.ev.on('creds.update', saveCreds);
-  sock.ev.on('connection.update', (update) => {
+
+  sock.ev.on('connection.update', async (update) => {
     const { connection, lastDisconnect, qr } = update;
-    if (qr) qrAtual = qr;
-    if (connection === 'open') { console.log('BOT CONECTADO!'); qrAtual = ''; }
-    if (connection === 'close' && lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut) setTimeout(start, 3000);
+    if (qr) qrCodeAtual = await qrcode.toDataURL(qr);
+    if (connection === 'close') {
+      const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
+      if (shouldReconnect) startBot();
+    }
   });
 
   sock.ev.on('messages.upsert', async ({ messages }) => {
     const msg = messages[0];
     if (!msg.message || msg.key.fromMe) return;
-    const textoOriginal = (msg.message.conversation || msg.message.extendedTextMessage?.text || '').trim();
-    const jid = msg.key.remoteJid;
-    const texto = textoOriginal.toLowerCase();
-    const fmt = (v) => `R$ ${v.toFixed(2).replace('.', ',')}`;
 
-    // EXTRATO - mostra lista 1 por 1
+    const idConversa = msg.key.remoteJid; // ID do PV ou do Grupo
+    if (!gastosPorChat[idConversa]) gastosPorChat[idConversa] = [];
+    const gastos = gastosPorChat[idConversa];
+
+    let textoOriginal = msg.message.conversation || msg.message.extendedTextMessage?.text || '';
+    let texto = textoOriginal.trim().toLowerCase();
+    const remoteJid = msg.key.remoteJid;
+
+    // EXTRATO - só dessa conversa
     if (texto === 'extrato') {
       if (gastos.length === 0) {
-        await sock.sendMessage(jid, { text: 'Nenhum gasto ainda!' });
+        await sock.sendMessage(remoteJid, { text: 'Nenhum gasto aqui ainda!' });
         return;
       }
-      let lista = '';
-      gastos.forEach((g) => {
-        lista += `${g.descricao} ${fmt(g.valor)}\n`;
-      });
-      const total = gastos.reduce((s, g) => s + g.valor, 0);
-      lista += `Total: ${fmt(total)}`;
-      await sock.sendMessage(jid, { text: lista });
+      let total = gastos.reduce((s, g) => s + g.valor, 0);
+      let lista = gastos.map(g => `${g.descricao}: R$ ${g.valor.toFixed(2).replace('.', ',')}`).join('\n');
+      await sock.sendMessage(remoteJid, { text: `📊 *Extrato*\n\n${lista}\n\n*Total: R$ ${total.toFixed(2).replace('.', ',')}*` });
       return;
     }
 
-    // SALDO
-    if (texto === 'saldo') {
-      const total = gastos.reduce((s, g) => s + g.valor, 0);
-      await sock.sendMessage(jid, { text: `Você está devendo: ${fmt(total)}` });
-      return;
-    }
+    // ADICIONAR OU REMOVER VALOR
+    // Ex: 50,00 Mercado | -20,00 | -$20,00
+    let match = textoOriginal.match(/(-?)\$?\s?(\d+[.,]?\d*)/);
+    if (match) {
+      let valor = parseFloat(match[2].replace(',', '.'));
+      if (match[1] === '-') valor = -valor;
+      let descricao = textoOriginal.replace(match[0], '').trim() || 'Gasto';
+      gastos.push({ valor, descricao });
 
-    // RESETAR
-    if (texto === 'resetar' || texto === 'limpar') {
-      gastos = [];
-      await sock.sendMessage(jid, { text: 'Resetado! Saldo zerado!' });
-      return;
-    }
-
-    if (texto.includes('ping')) {
-      await sock.sendMessage(jid, { text: 'pong! Bot online!' });
-      return;
-    }
-
-    // GASTO COM $ - Ex: $45,00 Mercado  ou  -$80,00
-    let limpo = textoOriginal.replace(/r\$/gi, '').replace(/\$/g, '').trim();
-    if (/^-?\d/.test(limpo)) {
-      const partes = limpo.split(' ');
-      let numeroStr = partes[0];
-      if (numeroStr.includes(',') && numeroStr.includes('.')) numeroStr = numeroStr.replace(/\./g, '').replace(',', '.');
-      else if (numeroStr.includes(',')) numeroStr = numeroStr.replace(',', '.');
-      const valor = parseFloat(numeroStr);
-      if (!isNaN(valor)) {
-        const descricao = partes.slice(1).join(' ') || 'gasto';
-        gastos.push({ valor, descricao });
-        const total = gastos.reduce((s, g) => s + g.valor, 0);
-        await sock.sendMessage(jid, { text: `✅ Anotado novo gasto: ${fmt(valor)} - ${descricao}\nVocê está devendo agora: ${fmt(total)}` });
-        return;
-      }
+      let total = gastos.reduce((s, g) => s + g.valor, 0);
+      await sock.sendMessage(remoteJid, { text: `✅ Anotado: ${descricao} R$ ${valor.toFixed(2).replace('.', ',')}\n*Total aqui: R$ ${total.toFixed(2).replace('.', ',')}*` });
     }
   });
 }
-start();
+
+startBot();
+
+app.get('/', (req, res) => {
+  if (qrCodeAtual) res.send(`<img src="${qrCodeAtual}" style="width:300px">`);
+  else res.send('Bot conectado!');
+});
+app.listen(3000, () => console.log('Rodando'));
